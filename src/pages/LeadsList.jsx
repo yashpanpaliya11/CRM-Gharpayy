@@ -1,96 +1,101 @@
 import { useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Search } from 'lucide-react';
 import LeadDetailsModal from '../components/LeadDetailsModal';
+import LeadStageSelect from '../components/LeadStageSelect';
+import { LEAD_STAGES, formatVisitDate, leadCreatedAt, leadStage, matchesLead, todayKey, visitDay, visitPeriod } from '../leads';
 import './LeadsList.css';
 
 export default function LeadsList({ leads, onUpdateLead, onDeleteLead }) {
-  const [selectedLead, setSelectedLead] = useState(null);
-  const statuses = ['New', 'Contacted', 'Interested', 'Visit Scheduled', 'Closed'];
+  const [selectedId, setSelectedId] = useState(null);
+  const [params, setParams] = useSearchParams();
+  const query = params.get('q') || '';
+  const stage = params.get('stage') || '';
+  const visit = params.get('visit') || '';
+  const today = todayKey();
+  const stages = new Set([...LEAD_STAGES, ...leads.map(leadStage)]);
+  if (stage) stages.add(stage);
 
-  const handleExport = () => {
-    const headers = "Name,Phone,Email,Status,Assigned To,Visit Date\n";
-    
-    
-  };
+  const visibleLeads = leads.filter(lead => {
+    if (!matchesLead(lead, query) || (stage && leadStage(lead) !== stage)) return false;
+    const period = visitPeriod(lead, today);
+    return !visit || period === visit || (visit === 'upcoming' && period === 'today');
+  });
+  visibleLeads.sort((a, b) => visit
+    ? visitDay(a).localeCompare(visitDay(b))
+    : leadCreatedAt(b) - leadCreatedAt(a));
+
+  const selectedLead = leads.find(lead => lead.id === selectedId);
+
+  function updateFilter(name, value) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(name, value);
+    else next.delete(name);
+    setParams(next, { replace: true });
+  }
 
   return (
     <div className="page-container">
-      <div className="page-header">
-        <h1 className="page-title">All Leads</h1>
-      </div>
+      <header className="page-header">
+        <div>
+          <h1 className="page-title">All Leads</h1>
+          <p className="page-description">Find leads, update stages and manage follow-ups.</p>
+        </div>
+      </header>
 
-      <div className="table-container glass-panel">
-        <table className="leads-table">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Phone</th>
-              <th>Status</th>
-              <th>Assigned To</th>
-              <th>Visit Date</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {leads.map(lead => (
-              <tr key={lead.id}>
-                <td>
-                  <div className="td-name">
-                    <div>
-                      <div className="td-title">{lead.name}</div>
-                      <div className="td-subtitle">{lead.email}</div>
-                    </div>
-                  </div>
-                </td>
-                <td>{lead.phone}</td>
-                <td>
-                  <select 
-                    className={`status-select status-${lead.status.toLowerCase().replace(' ', '-')}`}
-                    value={lead.status}
-                    onChange={(e) => onUpdateLead(lead.id, { status: e.target.value })}
-                  >
-                    {statuses.map(s => <option key={s} value={s}>{s}</option>)}
-                  </select>
-                </td>
-                <td>
-                  <input 
-                    type="text" 
-                    className="editable-input" 
-                    value={lead.assignedTo}
-                    onChange={(e) => onUpdateLead(lead.id, { assignedTo: e.target.value })}
-                    placeholder="Unassigned"
-                  />
-                </td>
-                <td>
-                  <input 
-                    type="date" 
-                    className="editable-input"
-                    value={lead.visitDate}
-                    onChange={(e) => onUpdateLead(lead.id, { visitDate: e.target.value })}
-                  />
-                </td>
-                <td>
-                  <div className="actions-cell">
-                    <button className="action-btn" title="View Details" onClick={() => setSelectedLead(lead)}>View</button>
-                    <button className="action-btn text-danger" onClick={() => onDeleteLead(lead.id)}>Delete</button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {leads.length === 0 && (
+      <div className="glass-panel">
+        <div className="lead-toolbar">
+          <label className="search-field">
+            <Search size={17} aria-hidden="true" />
+            <input type="search" className="form-input" aria-label="Search leads" placeholder="Search leads…" value={query}
+              onChange={event => updateFilter('q', event.target.value)} />
+          </label>
+          <select className="form-input filter-control" aria-label="Filter by stage" value={stage}
+            onChange={event => updateFilter('stage', event.target.value)}>
+            <option value="">All stages</option>
+            {Array.from(stages, option => <option key={option} value={option}>{option}</option>)}
+          </select>
+          <select className="form-input filter-control" aria-label="Filter by visit date" value={visit}
+            onChange={event => updateFilter('visit', event.target.value)}>
+            <option value="">All visits</option>
+            <option value="today">Today</option>
+            <option value="upcoming">Today and upcoming</option>
+            <option value="past">Past visits on open leads</option>
+          </select>
+          {(query || stage || visit) && <button type="button" className="btn btn-secondary" onClick={() => setParams({}, { replace: true })}>Clear filters</button>}
+          <span className="lead-result-count muted" role="status">{visibleLeads.length} {visibleLeads.length === 1 ? 'lead' : 'leads'}</span>
+        </div>
+
+        {visibleLeads.length ? (
+          <div className="table-container" role="region" aria-label="Lead results" tabIndex={0}>
+            <table className="leads-table">
+              <thead><tr><th scope="col">Name</th><th scope="col">Phone</th><th scope="col">Stage</th><th scope="col">Assigned to</th><th scope="col">Visit date</th><th scope="col">Actions</th></tr></thead>
+              <tbody>
+                {visibleLeads.map(lead => (
+                  <tr key={lead.id}>
+                    <td><strong>{lead.name || 'Unnamed lead'}</strong>{lead.email && <small>{lead.email}</small>}</td>
+                    <td>{lead.phone || '—'}</td>
+                    <td><LeadStageSelect lead={lead} onUpdateLead={onUpdateLead} /></td>
+                    <td>{lead.assignedTo || 'Unassigned'}</td>
+                    <td>{formatVisitDate(visitDay(lead))}</td>
+                    <td><div className="actions-cell">
+                      <button type="button" className="btn btn-secondary" onClick={() => setSelectedId(lead.id)} aria-label={'Open ' + (lead.name || 'unnamed lead')}>Open</button>
+                      <button type="button" className="btn btn-secondary delete-button" onClick={() => onDeleteLead(lead.id)} aria-label={'Delete ' + (lead.name || 'unnamed lead')}>Delete</button>
+                    </div></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
           <div className="empty-state">
-            <p>No leads found. Add some leads to get started.</p>
+            {leads.length ? 'No leads match your filters.' : <><p>No leads yet.</p><Link className="text-link" to="/add-lead">Add your first lead</Link></>}
           </div>
         )}
       </div>
 
-      {selectedLead && (
-        <LeadDetailsModal 
-          lead={selectedLead} 
-          onClose={() => setSelectedLead(null)} 
-        />
-      )}
+      {selectedLead && <LeadDetailsModal key={selectedLead.id} lead={selectedLead}
+        onClose={() => setSelectedId(null)} onUpdateLead={onUpdateLead} />}
     </div>
   );
 }

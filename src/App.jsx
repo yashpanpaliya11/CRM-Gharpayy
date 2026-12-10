@@ -1,4 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, arrayUnion } from 'firebase/firestore';
 import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
 import LeadsList from './pages/LeadsList';
@@ -7,131 +9,106 @@ import Pipeline from './pages/Pipeline';
 import Login from './pages/Login';
 import Signup from './pages/Signup';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { useState, useEffect } from 'react';
 import { db } from './firebase';
-import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, arrayUnion } from 'firebase/firestore';
+import { formatVisitDate, visitDay } from './leads';
 
-function AppContent() {
-  const { currentUser } = useAuth();
+function Crm() {
   const [leads, setLeads] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [loadState, setLoadState] = useState('loading');
+  const [retryCount, setRetryCount] = useState(0);
+  const [feedback, setFeedback] = useState('');
 
   useEffect(() => {
-    if (!currentUser) {
-      setLeads([]);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    const unsubscribe = onSnapshot(collection(db, 'leads'), (snapshot) => {
-      const leadsData = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
-      setLeads(leadsData);
-      setLoading(false);
-    }, (error) => {
-      console.error("Error fetching leads:", error);
-      setLoading(false);
+    return onSnapshot(collection(db, 'leads'), snapshot => {
+      setLeads(snapshot.docs.map(record => ({ ...record.data(), id: record.id })));
+      setLoadState('ready');
+    }, error => {
+      console.error('Could not load leads', error);
+      setLoadState('error');
     });
+  }, [retryCount]);
 
-    return () => unsubscribe();
-  }, [currentUser]);
+  async function handleAddLead(newLead) {
+    const createdAt = new Date().toISOString();
+    await addDoc(collection(db, 'leads'), {
+      ...newLead,
+      createdAt,
+      timeline: [{ action: 'Lead Created', time: createdAt }],
+    });
+  }
 
-  const handleAddLead = async (newLead) => {
+  async function handleUpdateLead(id, fields) {
+    const actions = [];
+    if ('status' in fields) actions.push('Status changed to ' + fields.status);
+    if ('assignedTo' in fields) {
+      actions.push(fields.assignedTo ? 'Assigned to ' + fields.assignedTo : 'Assignment removed');
+    }
+    if ('visitDate' in fields) {
+      actions.push(fields.visitDate
+        ? 'Visit scheduled for ' + formatVisitDate(visitDay(fields)) : 'Visit date cleared');
+    }
+    if ('notes' in fields) actions.push(fields.notes ? 'Notes updated' : 'Notes cleared');
+
+    const time = new Date().toISOString();
+    await updateDoc(doc(db, 'leads', id), {
+      ...fields,
+      timeline: arrayUnion(...actions.map(action => ({ action, time }))),
+    });
+  }
+
+  async function handleDeleteLead(id) {
+    if (!window.confirm('Delete this lead? This action is permanent.')) return;
+    setFeedback('');
     try {
-      const initialTimeline = [{
-        action: "Lead Created",
-        time: new Date().toISOString()
-      }];
-      await addDoc(collection(db, 'leads'), { ...newLead, timeline: initialTimeline });
+      await deleteDoc(doc(db, 'leads', id));
     } catch (error) {
-      console.error("Error adding lead: ", error);
-      alert("Failed to add lead. Make sure Firebase permissions allow writes.");
-      throw error;
+      console.error('Could not delete lead', error);
+      setFeedback('Couldn’t delete the lead. Please try again.');
     }
-  };
-
-  const handleUpdateLead = async (id, updatedFields) => {
-    try {
-      let actionText = "Lead updated";
-      if (updatedFields.status) actionText = `Status changed to ${updatedFields.status}`;
-      else if (updatedFields.assignedTo) actionText = `Assigned to ${updatedFields.assignedTo}`;
-      else if (updatedFields.visitDate) actionText = `Visit Scheduled for ${new Date(updatedFields.visitDate).toLocaleDateString()}`;
-
-      const timelineEvent = {
-        action: actionText,
-        time: new Date().toISOString()
-      };
-
-      const leadRef = doc(db, 'leads', id);
-      await updateDoc(leadRef, {
-        ...updatedFields,
-        timeline: arrayUnion(timelineEvent)
-      });
-    } catch (error) {
-      console.error("Error updating lead: ", error);
-      alert("Failed to update lead.");
-    }
-  };
-
-  const handleDeleteLead = async (id) => {
-    if (window.confirm("Are you sure you want to delete this lead? This action cannot be undone.")) {
-      try {
-        await deleteDoc(doc(db, 'leads', id));
-      } catch (error) {
-        console.error("Error deleting lead: ", error);
-        alert("Failed to delete lead.");
-      }
-    }
-  };
-
-  const filteredLeads = leads.filter(lead => {
-    const searchLower = searchQuery.toLowerCase();
-    return (
-      lead.name?.toLowerCase().includes(searchLower) ||
-      lead.email?.toLowerCase().includes(searchLower) ||
-      lead.phone?.toLowerCase().includes(searchLower) ||
-      lead.status?.toLowerCase().includes(searchLower) ||
-      lead.assignedTo?.toLowerCase().includes(searchLower)
-    );
-  });
-
-  if (currentUser && loading) {
-    return <div style={{ height: '100vh', display: 'flex', justifyContent: 'center', alignItems: 'center', color: '#2d3436' }}>Loading CRM Data...</div>;
   }
 
   return (
+    <Layout>
+      {feedback && <p className="error-alert" role="alert">{feedback}</p>}
+      <Routes>
+        <Route path="/add-lead" element={<AddLead onAddLead={handleAddLead} />} />
+        {loadState === 'ready' ? (
+          <>
+            <Route path="/dashboard" element={<Dashboard leads={leads} onUpdateLead={handleUpdateLead} />} />
+            <Route path="/leads" element={<LeadsList leads={leads} onUpdateLead={handleUpdateLead} onDeleteLead={handleDeleteLead} />} />
+            <Route path="/pipeline" element={<Pipeline leads={leads} onUpdateLead={handleUpdateLead} />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </>
+        ) : (
+          <Route path="*" element={
+            loadState === 'loading' ? <p className="empty-state" role="status">Loading leads…</p> : (
+              <div className="empty-state glass-panel">
+                <p role="alert">Couldn’t load leads. Check your connection or permissions.</p>
+                <button className="btn btn-secondary" onClick={() => {
+                  setLoadState('loading');
+                  setRetryCount(count => count + 1);
+                }}>Try again</button>
+              </div>
+            )
+          } />
+        )}
+      </Routes>
+    </Layout>
+  );
+}
+
+function AppContent() {
+  const { currentUser } = useAuth();
+  return (
     <Routes>
-      <Route path="/login" element={!currentUser ? <Login /> : <Navigate to="/dashboard" replace />} />
-      <Route path="/signup" element={!currentUser ? <Signup /> : <Navigate to="/dashboard" replace />} />
-      
-      <Route
-        path="/*"
-        element={
-          currentUser ? (
-            <Layout searchQuery={searchQuery} onSearchChange={setSearchQuery}>
-              <Routes>
-                <Route path="/" element={<Navigate to="/dashboard" replace />} />
-                <Route path="/dashboard" element={<Dashboard leads={leads} />} />
-                <Route path="/leads" element={<LeadsList leads={filteredLeads} onUpdateLead={handleUpdateLead} onDeleteLead={handleDeleteLead} />} />
-                <Route path="/pipeline" element={<Pipeline leads={filteredLeads} onUpdateLead={handleUpdateLead} />} />
-                <Route path="/add-lead" element={<AddLead onAddLead={handleAddLead} />} />
-                <Route path="*" element={<Navigate to="/dashboard" replace />} />
-              </Routes>
-            </Layout>
-          ) : (
-            <Navigate to="/login" replace />
-          )
-        }
-      />
+      <Route path="/login" element={currentUser ? <Navigate to="/dashboard" replace /> : <Login />} />
+      <Route path="/signup" element={currentUser ? <Navigate to="/dashboard" replace /> : <Signup />} />
+      <Route path="/*" element={currentUser ? <Crm key={currentUser.uid} /> : <Navigate to="/login" replace />} />
     </Routes>
   );
 }
 
-function App() {
+export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
@@ -140,5 +117,3 @@ function App() {
     </AuthProvider>
   );
 }
-
-export default App;

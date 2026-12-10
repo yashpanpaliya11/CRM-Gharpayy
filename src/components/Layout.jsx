@@ -1,66 +1,55 @@
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, NavLink } from 'react-router-dom';
+import { Home, LayoutDashboard, Users, Columns3, Plus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import './Layout.css';
 
-export default function Layout({ children, searchQuery, onSearchChange }) {
-  const location = useLocation();
-  const navigate = useNavigate();
-  const { logout, currentUser } = useAuth();
+const navItems = [
+  { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { path: '/leads', label: 'All Leads', icon: Users },
+  { path: '/pipeline', label: 'Pipeline', icon: Columns3 },
+];
 
-  const navItems = [
-    { path: '/dashboard', label: 'Dashboard' },
-    { path: '/leads', label: 'All Leads' },
-    { path: '/pipeline', label: 'Pipeline' },
-    { path: '/add-lead', label: 'Add Lead' },
-  ];
+export default function Layout({ children }) {
+  const { logout } = useAuth();
+  const [logoutError, setLogoutError] = useState(false);
 
-  const handleLogout = async () => {
+  async function handleLogout() {
+    setLogoutError(false);
     try {
       await logout();
-      navigate('/login');
-    } catch (error) {
-      console.error("Failed to log out:", error);
+    } catch {
+      setLogoutError(true);
     }
-  };
+  }
 
   return (
-    <div className="layout top-nav-layout">
+    <div className="layout">
       <header className="navbar">
-        <div className="nav-left">
-          <nav className="nav-menu">
-            {navItems.map((item) => {
-              const isActive = location.pathname === item.path;
-              return (
-                <Link key={item.path} to={item.path} className={`nav-item ${isActive ? 'active' : ''}`}>
-                  <span>{item.label}</span>
-                </Link>
-              );
-            })}
+        <div className="nav-inner">
+          <Link to="/dashboard" className="brand">
+            <span className="brand-mark"><Home size={19} aria-hidden="true" /></span>
+            Gharpayy <span className="brand-label">CRM</span>
+          </Link>
+          <nav className="nav-menu" aria-label="Main navigation">
+            {navItems.map(({ path, label, icon: Icon }) => (
+              <NavLink key={path} to={path} className="nav-item">
+                <Icon size={16} aria-hidden="true" /><span>{label}</span>
+              </NavLink>
+            ))}
           </nav>
-        </div>
-
-        <div className="nav-right" style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-          <div className="search-bar">
-            <input 
-              type="text" 
-              placeholder="Search leads..." 
-              className="form-input search-input" 
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-            />
+          <div className="nav-actions">
+            <NavLink to="/add-lead" className="btn btn-primary">
+              <Plus size={16} aria-hidden="true" /> Add Lead
+            </NavLink>
+            <button type="button" onClick={handleLogout} className="btn btn-secondary">Log out</button>
           </div>
-          {currentUser && (
-            <button onClick={handleLogout} className="btn-secondary" style={{ padding: '8px 12px', fontSize: '0.85rem', whiteSpace: 'nowrap' }}>
-              Log Out
-            </button>
-          )}
         </div>
       </header>
 
-      <main className="main-content">
-        <div className="content-area">
-          {children}
-        </div>
+      <main className="content-area">
+        {logoutError && <p className="error-alert" role="alert">Couldn’t log out. Please try again.</p>}
+        {children}
       </main>
     </div>
   );
