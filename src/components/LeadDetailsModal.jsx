@@ -1,111 +1,109 @@
-import { X, UserPlus, Phone, Lightbulb, Calendar, User, Clock } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { eventDate, leadStage, stageClass, visitDay } from '../leads';
 import './LeadDetailsModal.css';
 
-export default function LeadDetailsModal({ lead, onClose }) {
-  if (!lead) return null;
+export default function LeadDetailsModal({ lead, onClose, onUpdateLead }) {
+  const dialog = useRef(null);
+  const [initial] = useState(() => ({
+    assignedTo: lead.assignedTo ?? '',
+    visitDate: visitDay(lead),
+    notes: lead.notes ?? '',
+  }));
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState('');
 
-  const timeline = lead.timeline || [];
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
 
-  const getActionIcon = (action) => {
-    if (action.includes('Created')) return <UserPlus size={16} color="#10b981" />;
-    if (action.includes('Contacted')) return <Phone size={16} color="#fbbf24" />;
-    if (action.includes('Interested')) return <Lightbulb size={16} color="#34d399" />;
-    if (action.includes('Visit')) return <Calendar size={16} color="#c084fc" />;
-    if (action.includes('Assigned')) return <User size={16} color="#6366f1" />;
-    return <Clock size={16} color="#949ab0" />;
-  };
+  async function handleSubmit(event) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const updates = Object.fromEntries(
+      Object.entries(initial)
+        .map(([field, original]) => [field, data.get(field).trim(), original])
+        .filter(([, value, original]) => value !== original)
+        .map(([field, value]) => [field, value]),
+    );
 
-  const getActionColor = (action) => {
-    if (action.includes('Created')) return 'bg-success-light';
-    if (action.includes('Contacted')) return 'bg-warning-light';
-    if (action.includes('Interested')) return 'bg-success-light';
-    if (action.includes('Visit')) return 'bg-purple-light';
-    if (action.includes('Assigned')) return 'bg-accent-light';
-    return 'bg-secondary-light';
-  };
+    if (!Object.keys(updates).length) {
+      onClose();
+      return;
+    }
 
-  const getDateFromTime = (time) => {
-    if (!time) return new Date(0);
-    if (typeof time.toDate === 'function') return time.toDate();
-    if (time.seconds) return new Date(time.seconds * 1000);
-    const parsed = new Date(time);
-    if (isNaN(parsed.getTime())) return new Date(0);
-    return parsed;
-  };
+    setSaving(true);
+    setFeedback('');
+    try {
+      await onUpdateLead(lead.id, updates);
+      onClose();
+    } catch (error) {
+      console.error('Could not update lead', error);
+      setFeedback('Couldn’t save changes. Please try again.');
+      setSaving(false);
+    }
+  }
 
-  // Sort timeline newest first
-  const sortedTimeline = [...timeline].sort((a, b) => getDateFromTime(b.time) - getDateFromTime(a.time));
-
-  const formatTime = (time) => {
-    const date = getDateFromTime(time);
-    if (date.getTime() === 0) return 'Unknown Date';
-    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  };
+  const timeline = (lead.timeline || [])
+    .map(event => ({ ...event, date: eventDate(event.time) }))
+    .sort((a, b) => (b.date.getTime() || 0) - (a.date.getTime() || 0));
+  const status = leadStage(lead);
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-content glass-panel animate-slide-up" onClick={(e) => e.stopPropagation()}>
-        <button className="modal-close-btn" onClick={onClose}>
-          <X size={24} />
+    <dialog ref={dialog} className="lead-dialog" aria-labelledby="lead-dialog-title" onCancel={event => {
+      event.preventDefault();
+      if (!saving) onClose();
+    }}>
+      <header className="modal-header">
+        <div>
+          <h2 id="lead-dialog-title">{lead.name || 'Unnamed lead'}</h2>
+          <span className={'status-badge ' + stageClass(status)}>{status}</span>
+        </div>
+        <button type="button" className="btn btn-secondary icon-button" aria-label="Close lead details" onClick={onClose} disabled={saving}>
+          <X size={19} aria-hidden="true" />
         </button>
+      </header>
 
-        <div className="modal-header">
-          <div className="lead-avatar-large">{lead.name.charAt(0)}</div>
-          <div className="lead-header-info">
-            <h2>{lead.name}</h2>
-            <div className={`status-badge status-${lead.status.toLowerCase().replace(' ', '-')}`}>
-              {lead.status}
-            </div>
-          </div>
-        </div>
+      <div className="modal-body">
+        <dl className="contact-details">
+          <div><dt>Phone</dt><dd>{lead.phone || '—'}</dd></div>
+          <div><dt>Email</dt><dd>{lead.email || '—'}</dd></div>
+        </dl>
 
-        <div className="modal-body">
-          <div className="lead-details-card glass-panel">
-            <h3>Contact Information</h3>
-            <div className="detail-row">
-              <span className="detail-label">Phone:</span>
-              <span className="detail-value">{lead.phone}</span>
+        <form onSubmit={handleSubmit}>
+          <fieldset className="lead-edit-fields" disabled={saving}>
+            <div className="split-row">
+              <label className="form-group form-label">Assigned to
+                <input name="assignedTo" className="form-input" defaultValue={initial.assignedTo} placeholder="Unassigned" />
+              </label>
+              <label className="form-group form-label">Visit date
+                <input name="visitDate" type="date" className="form-input" defaultValue={initial.visitDate} />
+              </label>
             </div>
-            <div className="detail-row">
-              <span className="detail-label">Email:</span>
-              <span className="detail-value">{lead.email || 'N/A'}</span>
-            </div>
-            <div className="detail-row">
-              <span className="detail-label">Assigned To:</span>
-              <span className="detail-value">{lead.assignedTo || 'Unassigned'}</span>
-            </div>
-            {lead.visitDate && (
-              <div className="detail-row">
-                <span className="detail-label">Visit Date:</span>
-                <span className="detail-value">{new Date(lead.visitDate).toLocaleDateString()}</span>
-              </div>
-            )}
-          </div>
+            <label className="form-group form-label">Notes
+              <textarea name="notes" className="form-input" defaultValue={initial.notes} rows={3} maxLength={2000} placeholder="Add follow-up details…" />
+            </label>
+            {feedback && <p className="error-alert" role="alert">{feedback}</p>}
+            <button type="submit" className="btn btn-primary">{saving ? 'Saving…' : 'Save changes'}</button>
+          </fieldset>
+        </form>
 
-          <div className="activity-timeline-section">
-            <h3>Activity Timeline</h3>
-            {sortedTimeline.length === 0 ? (
-              <p className="no-timeline">No activity recorded yet.</p>
-            ) : (
-              <div className="timeline-container">
-                {sortedTimeline.map((event, index) => (
-                  <div key={index} className="timeline-item">
-                    {/* Don't show line for the very last item */}
-                    {index !== sortedTimeline.length - 1 && <div className="timeline-line"></div>}
-                    <div className={`timeline-icon ${getActionColor(event.action)}`}>
-                      {getActionIcon(event.action)}
-                    </div>
-                    <div className="timeline-content">
-                      <p className="timeline-action">{event.action}</p>
-                      <span className="timeline-time">{formatTime(event.time)}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+        <section className="activity-timeline-section" aria-labelledby="lead-activity">
+          <h3 id="lead-activity">Activity</h3>
+          {timeline.length ? (
+            <ol className="timeline-list">
+              {timeline.map((event, index) => (
+                <li key={index}>
+                  <span>{event.action}</span>
+                  <small>{Number.isNaN(event.date.getTime()) ? 'Unknown date' : event.date.toLocaleString()}</small>
+                </li>
+              ))}
+            </ol>
+          ) : <p className="muted">No activity yet.</p>}
+        </section>
       </div>
-    </div>
+    </dialog>
   );
 }

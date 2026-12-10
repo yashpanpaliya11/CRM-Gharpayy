@@ -1,73 +1,95 @@
-import { TrendingUp } from "lucide-react";
-import "./Dashboard.css";
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, CalendarDays, CheckCircle2, UserPlus, Users } from 'lucide-react';
+import LeadDetailsModal from '../components/LeadDetailsModal';
+import { LEAD_STAGES, formatVisitDate, leadCreatedAt, leadStage, stageClass, todayKey, visitDay, visitPeriod } from '../leads';
+import './Dashboard.css';
 
-export default function Dashboard({ leads }) {
-  const totalLeads = leads.length;
-  const newLeads = leads.filter((l) => l.status === "New").length;
-  const closedLeads = leads.filter((l) => l.status === "Closed").length;
-  const upcomingVisits = leads.filter(
-    (l) => new Date(l.visitDate) >= new Date(),
-  ).length;
+export default function Dashboard({ leads, onUpdateLead }) {
+  const [selectedId, setSelectedId] = useState(null);
+  const today = todayKey();
+  const stages = new Map(LEAD_STAGES.map(stage => [stage, 0]));
+  const visits = [];
+  let pastCount = 0;
 
+  for (const lead of leads) {
+    const stage = leadStage(lead);
+    stages.set(stage, (stages.get(stage) || 0) + 1);
+    const period = visitPeriod(lead, today);
+    if (period === 'past') pastCount++;
+    if (period === 'today' || period === 'upcoming') visits.push({ lead, day: visitDay(lead), period });
+  }
+  visits.sort((a, b) => a.day.localeCompare(b.day));
+  const todayCount = visits.filter(visit => visit.period === 'today').length;
   const stats = [
-    { title: "Total Leads", value: totalLeads },
-    { title: "New Leads", value: newLeads },
-    { title: "Closed Deals", value: closedLeads },
-    { title: "Upcoming Visits", value: upcomingVisits },
+    { title: 'Total leads', value: leads.length, icon: Users, url: '/leads' },
+    { title: 'New leads', value: stages.get('New'), icon: UserPlus, url: '/leads?stage=New' },
+    { title: 'Closed deals', value: stages.get('Closed'), icon: CheckCircle2, url: '/leads?stage=Closed' },
+    { title: 'Visits today', value: todayCount, icon: CalendarDays, url: '/leads?visit=today' },
   ];
-
-  const recentLeads = [...leads].reverse().slice(0, 5);
+  const recentLeads = leads.filter(lead => leadCreatedAt(lead))
+    .sort((a, b) => leadCreatedAt(b) - leadCreatedAt(a)).slice(0, 5);
+  const selectedLead = leads.find(lead => lead.id === selectedId);
 
   return (
     <div className="page-container">
-      <div className="page-header">
-        <h1 className="page-title">Dashboard Overview</h1>
-      </div>
-
+      <header className="page-header">
+        <div>
+          <h1 className="page-title">Dashboard</h1>
+          <p className="page-description">An overview of your leads and property visits.</p>
+        </div>
+      </header>
       <div className="stats-grid">
-        {stats.map((stat, idx) => {
-          return (
-            <div key={idx} className="stat-card glass-panel">
-              <div className="stat-details">
-                <span className="stat-value">{stat.value}</span>
-                <p className="stat-title">{stat.title}</p>
-              </div>
-            </div>
-          );
-        })}
+        {stats.map(({ title, value, icon: Icon, url }) => (
+          <Link to={url} key={title} className="stat-card glass-panel">
+            <span className="stat-title"><Icon size={16} aria-hidden="true" />{title}</span>
+            <strong className="stat-value">{value}</strong>
+          </Link>
+        ))}
       </div>
-
       <div className="dashboard-content">
-        <div className="recent-leads-section glass-panel">
-          <h3>Recent Leads</h3>
-          <div className="recent-leads-list">
-            {recentLeads.map((lead) => (
-              <div key={lead.id} className="recent-lead-item">
-                <div className="lead-main-info">
-                  <span className="lead-name">{lead.name}</span>
-                  <span className="lead-email">{lead.email}</span>
-                </div>
-                <div
-                  className={`status-badge status-${lead.status.toLowerCase().replace(" ", "-")}`}
-                >
-                  {lead.status}
-                </div>
-              </div>
-            ))}
-            {recentLeads.length === 0 && (
-              <p className="no-data">No leads available.</p>
-            )}
+        <section className="dashboard-panel glass-panel">
+          <div className="section-heading">
+            <h2>Pipeline overview</h2>
+            <Link className="text-link" to="/pipeline">Open pipeline <ArrowRight size={14} aria-hidden="true" /></Link>
           </div>
-        </div>
-
-        <div className="leads-chart-placeholder glass-panel">
-          <h3>Conversion Overview</h3>
-          <div className="chart-empty-state">
-            <TrendingUp size={48} color="var(--text-secondary)" opacity={0.5} />
-            <p>Connect to Firebase to view analytics data</p>
+          {Array.from(stages, ([stage, count]) => (
+            <Link className="stage-summary" key={stage} to={'/leads?stage=' + encodeURIComponent(stage)}>
+              <span>{stage}</span><strong>{count}</strong>
+              <progress aria-label={stage + ' leads'} max={leads.length || 1} value={count} />
+            </Link>
+          ))}
+        </section>
+        <section className="dashboard-panel glass-panel">
+          <div className="section-heading">
+            <h2>Next visits</h2>
+            <Link className="text-link" to="/leads?visit=upcoming">Upcoming <ArrowRight size={14} aria-hidden="true" /></Link>
           </div>
-        </div>
+          {visits.slice(0, 5).map(({ lead, day, period }) => (
+            <button type="button" key={lead.id} className="dashboard-row" onClick={() => setSelectedId(lead.id)}>
+              <span>{lead.name || 'Unnamed lead'}<small>{lead.assignedTo || 'Unassigned'}</small></span>
+              <span className="visit-label">{period === 'today' ? 'Today' : formatVisitDate(day)}</span>
+            </button>
+          ))}
+          {!visits.length && <p className="muted">No visits scheduled for today or later.</p>}
+          {pastCount > 0 && <Link className="text-link past-visits" to="/leads?visit=past">{pastCount} past {pastCount === 1 ? 'visit' : 'visits'} on open leads <ArrowRight size={14} aria-hidden="true" /></Link>}
+        </section>
+        <section className="dashboard-panel dashboard-recent glass-panel">
+          <div className="section-heading">
+            <h2>Recently added leads</h2>
+            <Link className="text-link" to="/leads">All leads <ArrowRight size={14} aria-hidden="true" /></Link>
+          </div>
+          {recentLeads.map(lead => (
+            <button type="button" key={lead.id} className="dashboard-row" onClick={() => setSelectedId(lead.id)}>
+              <span>{lead.name || 'Unnamed lead'}<small>{lead.email || lead.phone}</small></span>
+              <span className={'status-badge ' + stageClass(leadStage(lead))}>{leadStage(lead)}</span>
+            </button>
+          ))}
+          {!recentLeads.length && <p className="muted">No leads with a recorded creation date yet.</p>}
+        </section>
       </div>
+      {selectedLead && <LeadDetailsModal key={selectedLead.id} lead={selectedLead}
+        onClose={() => setSelectedId(null)} onUpdateLead={onUpdateLead} />}
     </div>
   );
 }
